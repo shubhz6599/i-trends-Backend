@@ -5,6 +5,15 @@ const connectDB = require('./config/db'); // remove .js extension
 const authRoutes = require('./routes/authRoutes');
 const userRoutes = require('./routes/userRoutes');
 
+const dns = require('dns');
+
+// DNS configuration for MongoDB Atlas SRV lookup
+dns.setServers([
+    '8.8.8.8',
+    '1.1.1.1'
+]);
+
+
 dotenv.config();
 connectDB();
 
