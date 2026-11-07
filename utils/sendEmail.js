@@ -1,27 +1,37 @@
-const nodemailer = require('nodemailer');
+
+const { Resend } = require('resend');
+
+const resend = new Resend(process.env.RESEND_API_KEY);
 
 const sendEmail = async (to, subject, html) => {
-  const transporter = nodemailer.createTransport({
-    host: "smtp.zoho.in",
-     port: 465,
-     secure: true,
-    auth: {
-      user: process.env.EMAIL_USER,
-      pass: process.env.EMAIL_PASS
+
+    if (!process.env.RESEND_API_KEY) {
+        throw new Error('RESEND_API_KEY is missing');
     }
-  });
 
-  const mailOptions = {
-    from: `"i-Trends" <${process.env.EMAIL_USER}>`,
-    to,
-    subject,
-    html
-  };
-  console.log(mailOptions);
+    if (!process.env.EMAIL_FROM) {
+        throw new Error('EMAIL_FROM is missing');
+    }
 
-  const info = await transporter.sendMail(mailOptions);
-  console.log(info);
+    if (!to) {
+        throw new Error('Recipient email is required');
+    }
 
+    const { data, error } = await resend.emails.send({
+        from: process.env.EMAIL_FROM,
+        to,
+        subject,
+        html
+    });
+
+    if (error) {
+        console.error('Resend Error:', error);
+        throw new Error(error.message);
+    }
+
+    console.log('Email sent successfully:', data.id);
+
+    return data;
 };
 
 module.exports = sendEmail;

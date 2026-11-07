@@ -7,6 +7,12 @@ const otpCache = require("../utils/otpCache");
 const Payment = require("../models/payment")
 const razorpayInstance = require("../middleware/razorPayInstance")
 const TempOrder = require("../models/TempOrder")
+const {
+    otpEmailTemplate,
+    emailVerifiedTemplate,
+    resendOtpEmailTemplate,
+    forgotPasswordTemplate
+} = require('../utils/emailTemplates');
 
 const signup = async (req, res) => {
   const { name, email, password, dob, mobile } = req.body;
@@ -26,8 +32,8 @@ const signup = async (req, res) => {
 
     await sendEmail(
       email,
-      "Verify Your Email",
-      `<p>Your OTP is <b>${otp}</b>. It expires in 5 minutes.</p>`
+      'Verify Your iTrendss Account',
+      otpEmailTemplate(otp, name)
     );
 
     res.status(200).json({ message: "OTP sent to email" });
@@ -58,12 +64,12 @@ const verifyOtp = async (req, res) => {
     const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: "1d" });
 
     await sendEmail(
-      user.email,
-      "OTP Verified",
-      `<p>Your email is verified. You can now login.</p>`
-    );
+    user.email,
+    'Welcome to iTrendss – Email Verified!',
+    emailVerifiedTemplate(user.name)
+);
 
-    res.json({ message: "Email verified successfully", token,user });
+    res.json({ message: "Email verified successfully", token, user });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -99,11 +105,11 @@ const resendOtp = async (req, res) => {
     await user.save();
 
     // Send OTP via email
-    await sendEmail(
-      user.email,
-      "Resend OTP",
-      `<p>Your new OTP is <b>${otp}</b>. It expires in 5 minutes.</p>`
-    );
+   await sendEmail(
+    user.email,
+    'Your New iTrendss Verification Code',
+    resendOtpEmailTemplate(otp, user.name)
+);
 
     res.json({ message: "OTP resent successfully" });
   } catch (err) {
@@ -132,7 +138,7 @@ const login = async (req, res) => {
       process.env.JWT_SECRET,
       { expiresIn: "1d" }
     );
-    res.json({ token, user: { id: user._id, name: user.name, email: user.email, address: user.address,isAdmin:user.isAdmin } });
+    res.json({ token, user: { id: user._id, name: user.name, email: user.email, address: user.address, isAdmin: user.isAdmin } });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -150,7 +156,11 @@ const forgotPassword = async (req, res) => {
     await user.save();
 
     const resetLink = `https://itrendss.com/reset-password/${token}`;
-    await sendEmail(user.email, "Reset Password", `<p>Reset your password <a href="${resetLink}">here</a></p>`);
+    await sendEmail(
+    user.email,
+    'Reset Your iTrendss Password',
+    forgotPasswordTemplate(user.name, resetLink)
+);
 
     res.json({ message: "Password reset email sent" });
   } catch (err) {

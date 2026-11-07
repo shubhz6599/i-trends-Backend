@@ -123,32 +123,77 @@ const exportOrdersToExcel = async (req, res) => {
   }
 };
 
+
 const updateOrderStatus = async (req, res) => {
-  try {
-    if (!req.user.isAdmin) return res.status(403).json({ msg: "Access denied" });
+    try {
+        if (!req.user.isAdmin) {
+            return res.status(403).json({ msg: "Access denied" });
+        }
 
-    const orderId = req.body.orderId || req.params.orderId;
-    const status = req.body.status;
+        const orderId = req.body.orderId || req.params.orderId;
+        const status = req.body.status;
 
-    if (!orderId || !status) {
-      return res.status(400).json({ msg: "Order ID and status are required" });
+        if (!orderId || !status) {
+            return res.status(400).json({
+                msg: "Order ID and status are required"
+            });
+        }
+
+        const allowedStatuses = [
+            'processing',
+            'confirmed',
+            'shipped',
+            'deliveryday',
+            'complete'
+        ];
+
+        if (!allowedStatuses.includes(status)) {
+            return res.status(400).json({
+                msg: "Invalid order status"
+            });
+        }
+
+        const order = await Order.findById(orderId)
+            .populate("userId", "name email");
+
+        if (!order) {
+            return res.status(404).json({
+                msg: "Order not found"
+            });
+        }
+
+        // Update order first
+        order.status = status;
+        await order.save();
+
+        // Send email separately
+        let emailSent = false;
+
+        try {
+            await sendOrderStatusMail(order, status);
+            emailSent = !!order.userId?.email;
+        } catch (emailError) {
+            console.error(
+                "Order status updated, but email failed:",
+                emailError.message
+            );
+        }
+
+        return res.status(200).json({
+            msg: "Status updated successfully",
+            emailSent,
+            order
+        });
+
+    } catch (err) {
+        console.error("updateOrderStatus error:", err);
+
+        return res.status(500).json({
+            msg: "Something went wrong"
+        });
     }
-
-    const order = await Order.findById(orderId).populate("userId", "name email");
-
-    if (!order) return res.status(404).json({ msg: "Order not found" });
-
-    order.status = status;
-    await order.save();
-
-    await sendOrderStatusMail(order, status);
-
-    res.status(200).json({ msg: "Status updated", order });
-  } catch (err) {
-    console.error("updateOrderStatus error", err);
-    res.status(500).json({ msg: "Something went wrong" });
-  }
 };
+
 
 module.exports = {
   getAllOrders,

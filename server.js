@@ -2,6 +2,7 @@ const express = require('express');
 const dotenv = require('dotenv');
 const cors = require('cors');
 const connectDB = require('./config/db'); // remove .js extension
+dotenv.config();
 const authRoutes = require('./routes/authRoutes');
 const userRoutes = require('./routes/userRoutes');
 
@@ -14,7 +15,6 @@ dns.setServers([
 ]);
 
 
-dotenv.config();
 connectDB();
 
 const app = express();
