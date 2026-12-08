@@ -38,6 +38,10 @@ const userSchema = new mongoose.Schema({
   isAdmin: { type: Boolean, default: false },
   resetToken: String,
   resetTokenExpiry: Date,
+  refreshTokenHash: String,
+  refreshTokenExpiry: Date,
+  failedLoginAttempts: { type: Number, default: 0 },
+  lockUntil: Date,
   address: {
     street: { type: String },
     landmark: { type: String },
@@ -45,6 +49,10 @@ const userSchema = new mongoose.Schema({
     state: { type: String },
     pincode: { type: String }
   }
-});
+}, { timestamps: true });
+
+userSchema.index({ mobile: 1 });
+userSchema.index({ isAdmin: 1 });
+userSchema.index({ refreshTokenExpiry: 1 }, { sparse: true });
 
 module.exports = mongoose.model("User", userSchema);

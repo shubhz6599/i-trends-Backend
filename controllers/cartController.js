@@ -1,7 +1,7 @@
 const Cart = require("../models/Cart.js");
 
 const getCart = async (req, res) => {
-  const { userId } = req.params; // Assuming userId is passed as a route parameter
+  const userId = req.user?.id;
 
   try {
     // Find the cart for the user
@@ -19,7 +19,8 @@ const getCart = async (req, res) => {
 };
 
 const addToCart = async (req, res) => {
-  const { userId, productId,productType, name, price, quantity, imageUrl, actualPrice, discountedPrice, ratings, description,userSelectionDetails } = req.body;
+  const { productId,productType, name, price, quantity, imageUrl, actualPrice, discountedPrice, ratings, description,userSelectionDetails } = req.body;
+  const userId = req.user?.id;
 
   try {
     // Find the cart for the user
@@ -66,7 +67,8 @@ const addToCart = async (req, res) => {
 
 
 const removeFromCart = async (req, res) => {
-  const { userId, productId } = req.body;
+  const { productId } = req.body;
+  const userId = req.user?.id;
 
   try {
     // Find the cart for the user

@@ -14,6 +14,32 @@ const {
     forgotPasswordTemplate
 } = require('../utils/emailTemplates');
 
+const hashRefreshToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
+
+const setRefreshCookie = (res, refreshToken) => {
+  res.cookie("refreshToken", refreshToken, {
+    httpOnly: true,
+    secure: process.env.COOKIE_SECURE !== "false",
+    sameSite: "lax",
+    path: "/api/auth",
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+  });
+};
+
+const issueSession = async (res, user) => {
+  const accessToken = jwt.sign(
+    { id: user._id, isAdmin: user.isAdmin },
+    process.env.JWT_SECRET,
+    { expiresIn: process.env.JWT_ACCESS_TTL || "15m" }
+  );
+  const refreshToken = crypto.randomBytes(48).toString("hex");
+  user.refreshTokenHash = hashRefreshToken(refreshToken);
+  user.refreshTokenExpiry = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  await user.save();
+  setRefreshCookie(res, refreshToken);
+  return accessToken;
+};
+
 const signup = async (req, res) => {
   const { name, email, password, dob, mobile } = req.body;
   try {
@@ -52,7 +78,7 @@ const verifyOtp = async (req, res) => {
       return res.status(400).json({ message: "Invalid or expired OTP" });
 
     // Save user to DB after successful OTP
-    const hashed = await bcrypt.hash(cached.userData.password, 10);
+    const hashed = await bcrypt.hash(cached.userData.password, 12);
     const user = await User.create({
       ...cached.userData,
       password: hashed,
@@ -61,7 +87,7 @@ const verifyOtp = async (req, res) => {
 
     otpCache.delete(email); // remove temp cache
 
-    const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: "1d" });
+    const token = await issueSession(res, user);
 
     await sendEmail(
     user.email,
@@ -123,21 +149,30 @@ const login = async (req, res) => {
     const user = await User.findOne({ email });
     if (!user) return res.status(404).json({ message: "User not found" });
 
+    if (user.lockUntil && user.lockUntil.getTime() > Date.now()) {
+      return res.status(429).json({ message: "Account temporarily locked due to repeated failed login attempts" });
+    }
+
     const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) return res.status(400).json({ message: "Invalid credentials" });
+    if (!isMatch) {
+      user.failedLoginAttempts = (user.failedLoginAttempts || 0) + 1;
+      if (user.failedLoginAttempts >= 5) {
+        user.lockUntil = new Date(Date.now() + 15 * 60 * 1000);
+      }
+      await user.save();
+      return res.status(400).json({ message: "Invalid credentials" });
+    }
+
+    user.failedLoginAttempts = 0;
+    user.lockUntil = undefined;
 
     if (adminCode && adminCode === process.env.ADMIN_SECRET_CODE) {
-      console.log(123)
       user.isAdmin = true;
       await user.save(); // update isAdmin in DB
     }
 
 
-    const token = jwt.sign(
-      { id: user._id, isAdmin: user.isAdmin }, // ✅ Add this
-      process.env.JWT_SECRET,
-      { expiresIn: "1d" }
-    );
+    const token = await issueSession(res, user);
     res.json({ token, user: { id: user._id, name: user.name, email: user.email, address: user.address, isAdmin: user.isAdmin } });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -183,7 +218,7 @@ const resetPassword = async (req, res) => {
         message: "New password cannot be the same as the current password"
       });
     }
-    const hashed = await bcrypt.hash(newPassword, 10);
+    const hashed = await bcrypt.hash(newPassword, 12);
     user.password = hashed;
     user.resetToken = undefined;
     user.resetTokenExpiry = undefined;
@@ -306,15 +341,29 @@ const verifyPayment = async (req, res) => {
       .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET)
       .update(razorpay_order_id + "|" + razorpay_payment_id)
       .digest("hex");
+    const expectedBuffer = Buffer.from(generatedSignature, "hex");
+    const receivedBuffer = Buffer.from(razorpay_signature, "hex");
 
-    console.log("Generated Signature:", generatedSignature);
-    console.log("Received Signature:", razorpay_signature);
-
-    if (generatedSignature === razorpay_signature) {
+    if (
+      expectedBuffer.length === receivedBuffer.length
+      && crypto.timingSafeEqual(expectedBuffer, receivedBuffer)
+    ) {
       console.log("Payment verified successfully");
 
       // Update TempOrder status to "verified"
       await TempOrder.updateMany({ razorpay_order_id }, { status: "verified" });
+      await Payment.updateOne(
+        { payment_id: razorpay_payment_id },
+        {
+          $setOnInsert: {
+            order_id: razorpay_order_id,
+            payment_id: razorpay_payment_id,
+            signature: razorpay_signature,
+            status: "verified",
+          }
+        },
+        { upsert: true }
+      );
 
       const updatedOrders = await TempOrder.find({ razorpay_order_id }); // Fetch updated orders
 
@@ -333,6 +382,37 @@ const verifyPayment = async (req, res) => {
   }
 };
 
+const refreshSession = async (req, res) => {
+  const presentedToken = req.cookies?.refreshToken || req.body?.refreshToken;
+  if (!presentedToken) {
+    return res.status(401).json({ message: "Refresh token missing" });
+  }
+
+  const refreshTokenHash = hashRefreshToken(presentedToken);
+  const user = await User.findOne({
+    refreshTokenHash,
+    refreshTokenExpiry: { $gt: new Date() },
+  });
+  if (!user) {
+    return res.status(401).json({ message: "Invalid or expired refresh token" });
+  }
+
+  const token = await issueSession(res, user);
+  res.json({ token });
+};
+
+const logout = async (req, res) => {
+  const presentedToken = req.cookies?.refreshToken || req.body?.refreshToken;
+  if (presentedToken) {
+    await User.updateOne(
+      { refreshTokenHash: hashRefreshToken(presentedToken) },
+      { $unset: { refreshTokenHash: 1, refreshTokenExpiry: 1 } }
+    );
+  }
+  res.clearCookie("refreshToken", { httpOnly: true, sameSite: "lax", path: "/api/auth" });
+  res.json({ message: "Logged out successfully" });
+};
+
 module.exports = {
   signup,
   login,
@@ -343,5 +423,7 @@ module.exports = {
   getUserDetails,
   updateUserDetails,
   createOrder,
-  verifyPayment
+  verifyPayment,
+  refreshSession,
+  logout
 };

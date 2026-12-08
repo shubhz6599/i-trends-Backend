@@ -12,7 +12,7 @@ const tempOrderSchema = new mongoose.Schema({
   subOption: { type: String },
   amount: { type: Number, required: true },
   status: { type: String, enum: ['created', 'verified'], default: 'created' },
-  createdAt: { type: Date, default: Date.now },
+  createdAt: { type: Date, default: Date.now, expires: 86400 },
   productType: {
     type: String,
     enum: ['specs', 'eyewear', 'contact-lens'],
@@ -23,5 +23,7 @@ const tempOrderSchema = new mongoose.Schema({
     required: false,
   }
 });
+
+tempOrderSchema.index({ razorpay_order_id: 1, status: 1 });
 
 module.exports = mongoose.model('TempOrder', tempOrderSchema);

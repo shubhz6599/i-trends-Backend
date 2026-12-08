@@ -1,7 +1,7 @@
 const mongoose = require('mongoose');
 
 const orderSchema = new mongoose.Schema({
-  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   items: [
     {
       productId: { type: String, required: true },
@@ -24,7 +24,7 @@ const orderSchema = new mongoose.Schema({
     },
   ],
   totalAmount: { type: Number, required: true },
-  paymentId: { type: String, required: true },
+  paymentId: { type: String, required: true, unique: true },
   status: {
     type: String,
     enum: ['processing', 'confirmed', 'shipped', 'deliveryday', 'complete'],
@@ -34,7 +34,10 @@ const orderSchema = new mongoose.Schema({
   deliveryDate: { type: Date }, // set when status = deliveryday
   deliveredAt: { type: Date },  // set when status = complete
   createdAt: { type: Date, default: Date.now },
-});
+}, { timestamps: true });
+
+orderSchema.index({ userId: 1, createdAt: -1 });
+orderSchema.index({ status: 1, createdAt: -1 });
 
 
 module.exports = mongoose.model('Order', orderSchema);

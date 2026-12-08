@@ -15,7 +15,12 @@ const placeOrder = async (req, res) => {
     console.log("Step 2: Received Payment ID:", paymentId);
 
     // Fetch verified TempOrder entries related to the Razorpay Order ID
-    const tempOrders = await TempOrder.find({ razorpay_order_id, status: "verified" });
+    const existingOrder = await Order.findOne({ paymentId }).lean();
+    if (existingOrder) {
+      return res.json({ success: true, message: "Order already confirmed", order: existingOrder });
+    }
+
+    const tempOrders = await TempOrder.find({ razorpay_order_id, status: "verified" }).lean();
 
     if (!tempOrders || tempOrders.length === 0) {
       return res.status(404).json({ success: false, message: "No verified temporary orders found" });
@@ -43,19 +48,33 @@ const placeOrder = async (req, res) => {
     const totalAmount = tempOrders.reduce((total, item) => total + item.price, 0);
     console.log("Step 5: Total Amount Calculated:", totalAmount);
 
-    // Create the final order
-    const finalOrder = await Order.create({
-      userId: req.user.id, // Attach authenticated user's ID
-      items: orderItems,
-      totalAmount,
-      paymentId, // Save payment ID for reference
-      status: "processing",
-    });
+    // Create the final order and remove its temporary entries atomically
+    const mongoose = require("mongoose");
+    const session = await mongoose.startSession();
+    let finalOrder;
+    try {
+      await session.withTransaction(async () => {
+        const duplicate = await Order.findOne({ paymentId }).session(session).lean();
+        if (duplicate) {
+          finalOrder = duplicate;
+          return;
+        }
+        [finalOrder] = await Order.create([{
+          userId: req.user.id,
+          items: orderItems,
+          totalAmount,
+          paymentId,
+          status: "processing",
+        }], { session });
+        await TempOrder.deleteMany({ razorpay_order_id }, { session });
+      });
+    } finally {
+      await session.endSession();
+    }
 
     console.log("Step 6: Final Order Created:", finalOrder);
 
     // Delete TempOrder entries related to the Razorpay Order ID
-    await TempOrder.deleteMany({ razorpay_order_id });
     console.log("Step 7: TempOrders Deleted");
 
     res.json({
@@ -75,7 +94,7 @@ const confirmOrder = async (req, res) => {
   try {
     const { paymentId, totalAmount, items } = req.body;
  
-    const userId = req.user._id;
+    const userId = req.user.id;
 
     const existingOrder = await Order.findOne({ paymentId });
     if (existingOrder) {
@@ -104,7 +123,7 @@ const getOrdersByUser = async (req, res) => {
     const userId = req.user.id; // Get the logged-in user's ID from the token (middleware should decode this)
 
     // Fetch all orders for the user
-    const orders = await Order.find({ userId }).select('-__v -createdAt'); // Exclude unnecessary fields
+    const orders = await Order.find({ userId }).select('-__v -createdAt').lean();
 
     if (!orders || orders.length === 0) {
       return res.status(404).json({ success: false, message: 'No orders found for this user' });
@@ -163,7 +182,7 @@ const getOrderDetailsById = async (req, res) => {
 };
 const getMyOrders = async (req, res) => {
   try {
-    const orders = await Order.find({ userId: req.user.id }).sort({ createdAt: -1 });
+    const orders = await Order.find({ userId: req.user.id }).sort({ createdAt: -1 }).lean();
     res.json(orders);
   } catch (error) {
     console.error('Error fetching orders:', error);
@@ -174,7 +193,7 @@ const getMyOrders = async (req, res) => {
 const trackOrder = async (req, res) => {
   try {
     const { orderId } = req.params;
-    const order = await Order.findOne({ _id: orderId, userId: req.user.id });
+    const order = await Order.findOne({ _id: orderId, userId: req.user.id }).lean();
     if (!order) return res.status(404).json({ message: 'Order not found' });
     res.json(order);
   } catch (error) {

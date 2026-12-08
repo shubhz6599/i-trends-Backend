@@ -25,7 +25,7 @@ const getAllOrders = async (req, res) => {
       if (mobile) userQuery.mobile = { $regex: new RegExp(mobile, "i") };  // Case-insensitive search
 
       // Fetch users based on the search terms
-      const users = await User.find(userQuery);
+      const users = await User.find(userQuery).select("_id").lean();
       const userIds = users.map(u => u._id);
       filters.userId = { $in: userIds }; // Filter orders based on matched users
     }
@@ -33,7 +33,8 @@ const getAllOrders = async (req, res) => {
     // Fetch orders based on the filters, or all if no filters
     const orders = await Order.find(filters)
       .populate("userId", "name email mobile") // Updated populate path
-      .sort({ createdAt: -1 }); // Sort orders by creation date, descending
+      .sort({ createdAt: -1 })
+      .lean(); // Sort orders by creation date, descending
 
     // Send the response with the filtered orders and total count
     res.status(200).json({ total: orders.length, orders });
@@ -79,12 +80,12 @@ const exportOrdersToExcel = async (req, res) => {
       if (email) userQuery.email = { $regex: new RegExp(email, "i") };
       if (mobile) userQuery.mobile = { $regex: new RegExp(mobile, "i") };
 
-      const users = await User.find(userQuery);
+      const users = await User.find(userQuery).select("_id").lean();
       const userIds = users.map(u => u._id);
       filters.userId = { $in: userIds };
     }
 
-    const orders = await Order.find(filters).populate("userId", "name email mobile");
+    const orders = await Order.find(filters).populate("userId", "name email mobile").lean();
 
 
     const workbook = new exceljs.Workbook();
